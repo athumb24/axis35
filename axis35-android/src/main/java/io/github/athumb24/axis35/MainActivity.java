@@ -385,7 +385,7 @@ public final class MainActivity extends Activity {
             if (mapped == KeyEvent.KEYCODE_BUTTON_A) mapped = KeyEvent.KEYCODE_DPAD_CENTER;
             if (mapped == key) return false;
             if (mapped == KeyEvent.KEYCODE_BUTTON_X || mapped == KeyEvent.KEYCODE_BUTTON_Y) return true;
-            ((AlertDialog) dialog).getWindow().getDecorView().dispatchKeyEvent(translated(event, mapped));
+            ((AlertDialog) dialog).getWindow().superDispatchKeyEvent(translated(event, mapped));
             return true;
         });
     }
