@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -52,6 +53,11 @@ public final class MainActivity extends Activity {
     private static final String ROMS = "romTree";
     private static final String ARTWORK = "artworkTree";
     private static final String RETROARCH = "retroArchPackage";
+    private static final String SCREEN_MODE = "screenMode";
+    private static final int[] SCREEN_MODES = {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+    };
     private static final Library.Orientation[] FILTERS = {
             null, Library.Orientation.LANDSCAPE, Library.Orientation.PORTRAIT,
             Library.Orientation.UNKNOWN
@@ -86,6 +92,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("axis35", MODE_PRIVATE);
+        applyScreenMode(preferences.getInt(SCREEN_MODE, 0));
         if (state != null) {
             filter = state.getInt("filter");
             String previous = state.getString("selected");
@@ -334,21 +341,23 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        String[] choices = {"ROMフォルダを選ぶ", "画像フォルダを選ぶ", "追加の画像フォルダ指定を解除",
-                "再スキャン", "RetroArchの選択", "ROMの渡し方", "RetroArchのメニューを開く", "クレジット"};
+        String[] choices = {"画面の向き", "ROMフォルダを選ぶ", "画像フォルダを選ぶ",
+                "追加の画像フォルダ指定を解除", "再スキャン", "RetroArchの選択", "ROMの渡し方",
+                "RetroArchのメニューを開く", "クレジット"};
         new AlertDialog.Builder(this).setTitle("設定").setItems(choices, (dialog, position) -> {
             switch (position) {
-                case 0: pickFolder(PICK_ROMS); break;
-                case 1: pickFolder(PICK_ARTWORK); break;
-                case 2: storeTree(ARTWORK, null); refresh(); break;
-                case 3: refresh(); break;
-                case 4: chooseRetroArch(); break;
-                case 5: chooseRomHandoff(); break;
-                case 6:
+                case 0: chooseScreenMode(); break;
+                case 1: pickFolder(PICK_ROMS); break;
+                case 2: pickFolder(PICK_ARTWORK); break;
+                case 3: storeTree(ARTWORK, null); refresh(); break;
+                case 4: refresh(); break;
+                case 5: chooseRetroArch(); break;
+                case 6: chooseRomHandoff(); break;
+                case 7:
                     String error = RetroArchLauncher.openMenu(this, preferredPackage());
                     if (error != null) showMessage(error);
                     break;
-                case 7:
+                case 8:
                     showMessage("AXIS 35 · GPL-3.0\nKaripap / syach1 · Cannoli / CannoliHQ\n"
                             + "画面向きデータ · ONE35 Enhanced v0.2.4 / athumb24\n"
                             + "ソースとライセンス · github.com/athumb24/axis35");
@@ -356,6 +365,21 @@ public final class MainActivity extends Activity {
                 default: throw new IllegalArgumentException("Unknown setting");
             }
         }).setNegativeButton("戻る", null).show();
+    }
+
+    private void chooseScreenMode() {
+        String[] labels = {"自動回転", "横向き", "縦向き", "縦向き（反転）"};
+        new AlertDialog.Builder(this).setTitle("画面の向き")
+                .setSingleChoiceItems(labels, preferences.getInt(SCREEN_MODE, 0), (dialog, item) -> {
+                    preferences.edit().putInt(SCREEN_MODE, item).apply();
+                    dialog.dismiss();
+                    applyScreenMode(item);
+                }).setNegativeButton("戻る", null).show();
+    }
+
+    private void applyScreenMode(int mode) {
+        int orientation = SCREEN_MODES[mode];
+        if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
     }
 
     private void chooseRetroArch() {
