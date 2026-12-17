@@ -103,6 +103,19 @@ public final class MainActivity extends Activity {
         refresh();
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        boolean nextLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (landscape == nextLandscape) return;
+        boolean restoreFocus = list.hasFocus();
+        list.setOnItemSelectedListener(null);
+        landscape = nextLandscape;
+        buildScreen();
+        updateList();
+        if (restoreFocus && !visibleGames.isEmpty()) list.requestFocus();
+    }
+
     private void buildScreen() {
         LinearLayout root = column();
         root.setPadding(dp(12), dp(6), dp(12), dp(8));
@@ -280,13 +293,14 @@ public final class MainActivity extends Activity {
         else if (loading) message = "ライブラリを読み込み中…";
         else if (scanError != null) message = scanError;
         else if (allGames.isEmpty()) message = "対応するROMが見つかりませんでした。";
+        else if (visibleGames.isEmpty()) message = "該当なし。向きフィルターを切り替えてください。";
         status.setText(message);
         boolean hasGames = !visibleGames.isEmpty();
         folders.setVisibility(needsFolder || scanError != null ? View.VISIBLE : View.GONE);
         filterButton.setEnabled(!allGames.isEmpty());
         preview.setVisibility(hasGames ? View.VISIBLE : View.GONE);
         list.setVisibility(hasGames ? View.VISIBLE : View.GONE);
-        list.setSelection(selectedPosition);
+        if (hasGames) list.setSelection(selectedPosition);
         showPreview(hasGames ? visibleGames.get(selectedPosition) : null);
         if (folders.getVisibility() == View.VISIBLE && !folders.isInTouchMode()) folders.requestFocus();
     }
@@ -300,6 +314,7 @@ public final class MainActivity extends Activity {
         previewTitle.setText(game.title);
         previewOrientation.setText(orientationLabel(game.orientation));
         if (game.artworkUri == null) return;
+        if (isDestroyed()) return;
         imageTask = imageReader.submit(() -> {
             Bitmap image = readThumbnail(game.artworkUri);
             runOnUiThread(() -> {
@@ -390,10 +405,30 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void testButtons() {
+        AlertDialog tester = dialogBuilder().setTitle("ボタン確認")
+                .setMessage("十字キーやボタンを押してください。\nStart または Android の戻るで終了")
+                .setPositiveButton("閉じる", null).create();
+        tester.setOnKeyListener((dialog, key, event) -> {
+            if (key == KeyEvent.KEYCODE_BACK) return false;
+            if (key == KeyEvent.KEYCODE_BUTTON_START) {
+                if (event.getAction() == KeyEvent.ACTION_UP) dialog.dismiss();
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                tester.setMessage("端末入力　" + Controls.label(key)
+                        + "\nAXIS 35　" + Controls.label(mappedKey(key))
+                        + "\nStart または Android の戻るで終了");
+            }
+            return true;
+        });
+        tester.show();
+    }
+
     private void showSettings() {
         String[] choices = {"画面の向き", "ROMフォルダを選ぶ", "画像フォルダを選ぶ",
                 "追加の画像フォルダ指定を解除", "再スキャン", "RetroArchの選択", "ROMの渡し方",
-                "RetroArchのメニューを開く", "クレジット", "縦持ちのボタン配置", "起動情報"};
+                "RetroArchのメニューを開く", "クレジット", "縦持ちのボタン配置", "起動情報", "ボタン確認"};
         dialogBuilder().setTitle("設定").setItems(choices, (dialog, position) -> {
             switch (position) {
                 case 0: chooseScreenMode(); break;
@@ -414,6 +449,7 @@ public final class MainActivity extends Activity {
                     break;
                 case 9: chooseControls(); break;
                 case 10: showLaunchInfo(); break;
+                case 11: testButtons(); break;
                 default: throw new IllegalArgumentException("Unknown setting");
             }
         }).setNegativeButton("戻る", null).show();

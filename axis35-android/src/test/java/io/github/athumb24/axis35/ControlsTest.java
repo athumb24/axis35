@@ -5,6 +5,12 @@ import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 
 public class ControlsTest {
+    @Test public void diagnosticShowsPhysicalAndMappedDirections() {
+        assertEquals("→", Controls.label(KEYCODE_DPAD_RIGHT));
+        assertEquals("↑", Controls.label(Controls.map(KEYCODE_DPAD_RIGHT, false, 0)));
+        assertEquals("A", Controls.label(Controls.map(KEYCODE_BUTTON_X, false, 0)));
+    }
+
     @Test public void buttonsAbove() {
         assertEquals(KEYCODE_DPAD_UP, Controls.map(KEYCODE_DPAD_RIGHT, false, 0));
         assertEquals(KEYCODE_DPAD_DOWN, Controls.map(KEYCODE_DPAD_LEFT, false, 0));
