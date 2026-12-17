@@ -3,6 +3,7 @@ plugins {
 }
 
 android {
+    enableKotlin = false
     namespace = "io.github.athumb24.axis35"
     compileSdk = 35
     buildToolsVersion = "36.0.0"
