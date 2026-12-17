@@ -336,15 +336,65 @@ public final class MainActivity extends Activity {
     private void launch(Library.Game game) {
         showPreview(game);
         String error = RetroArchLauncher.launch(this, game.romUri, preferredPackage(),
-                preferences.getBoolean("useFilePath", false));
+                preferences.getBoolean("useFilePath", true));
         if (error != null) showMessage(error);
+    }
+
+    private void showLaunchInfo() {
+        String target = RetroArchLauncher.selectPackage(
+                RetroArchLauncher.installedPackages(this), preferredPackage());
+        String gameInfo = "未選択";
+        for (Library.Game game : visibleGames) {
+            if (game.romUri.equals(selectedUri)) {
+                gameInfo = game.filename + "（" + orientationLabel(game.orientation) + "）";
+                break;
+            }
+        }
+        showMessage("ROM　" + gameInfo + "\nRetroArch　" + (target == null ? "未検出" : target)
+                + "\nコア　mednafen_wswan\n渡し方　"
+                + (preferences.getBoolean("useFilePath", true) ? "ファイルパス" : "URI")
+                + "\n設定ファイル　起動先の既定値");
+    }
+
+    private void chooseControls() {
+        String[] options = {"ABXYが上側（X決定・Y戻る）", "ABXYが下側（X決定・Y戻る）", "横持ちと同じ"};
+        dialogBuilder().setTitle("縦持ちのボタン配置")
+                .setSingleChoiceItems(options, preferences.getInt("controls", 0), (dialog, item) -> {
+                    preferences.edit().putInt("controls", item).apply();
+                    dialog.dismiss();
+                }).setNegativeButton("戻る", null).show();
+    }
+
+    private int mappedKey(int key) {
+        return Controls.map(key, landscape, preferences.getInt("controls", 0));
+    }
+
+    private KeyEvent translated(KeyEvent event, int key) {
+        return new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), key,
+                event.getRepeatCount(), event.getMetaState(), event.getDeviceId(),
+                event.getScanCode(), event.getFlags(), event.getSource());
+    }
+
+    private AlertDialog.Builder dialogBuilder() {
+        return new AlertDialog.Builder(this).setOnKeyListener((dialog, key, event) -> {
+            int mapped = mappedKey(key);
+            if (mapped == KeyEvent.KEYCODE_BUTTON_B) {
+                if (event.getAction() == KeyEvent.ACTION_UP) dialog.cancel();
+                return true;
+            }
+            if (mapped == KeyEvent.KEYCODE_BUTTON_A) mapped = KeyEvent.KEYCODE_DPAD_CENTER;
+            if (mapped == key) return false;
+            if (mapped == KeyEvent.KEYCODE_BUTTON_X || mapped == KeyEvent.KEYCODE_BUTTON_Y) return true;
+            ((AlertDialog) dialog).getWindow().getDecorView().dispatchKeyEvent(translated(event, mapped));
+            return true;
+        });
     }
 
     private void showSettings() {
         String[] choices = {"画面の向き", "ROMフォルダを選ぶ", "画像フォルダを選ぶ",
                 "追加の画像フォルダ指定を解除", "再スキャン", "RetroArchの選択", "ROMの渡し方",
-                "RetroArchのメニューを開く", "クレジット"};
-        new AlertDialog.Builder(this).setTitle("設定").setItems(choices, (dialog, position) -> {
+                "RetroArchのメニューを開く", "クレジット", "縦持ちのボタン配置", "起動情報"};
+        dialogBuilder().setTitle("設定").setItems(choices, (dialog, position) -> {
             switch (position) {
                 case 0: chooseScreenMode(); break;
                 case 1: pickFolder(PICK_ROMS); break;
@@ -362,6 +412,8 @@ public final class MainActivity extends Activity {
                             + "画面向きデータ · ONE35 Enhanced v0.2.4 / athumb24\n"
                             + "ソースとライセンス · github.com/athumb24/axis35");
                     break;
+                case 9: chooseControls(); break;
+                case 10: showLaunchInfo(); break;
                 default: throw new IllegalArgumentException("Unknown setting");
             }
         }).setNegativeButton("戻る", null).show();
@@ -369,7 +421,7 @@ public final class MainActivity extends Activity {
 
     private void chooseScreenMode() {
         String[] labels = {"自動回転", "横向き", "縦向き", "縦向き（反転）"};
-        new AlertDialog.Builder(this).setTitle("画面の向き")
+        dialogBuilder().setTitle("画面の向き")
                 .setSingleChoiceItems(labels, preferences.getInt(SCREEN_MODE, 0), (dialog, item) -> {
                     preferences.edit().putInt(SCREEN_MODE, item).apply();
                     dialog.dismiss();
@@ -391,7 +443,7 @@ public final class MainActivity extends Activity {
         for (int index = 0; index < packages.size(); index++) {
             labels[index] = RetroArchLauncher.packageLabel(packages.get(index));
         }
-        new AlertDialog.Builder(this).setTitle("RetroArchの選択")
+        dialogBuilder().setTitle("RetroArchの選択")
                 .setSingleChoiceItems(labels, packages.indexOf(preferred), (dialog, item) -> {
                     preferences.edit().putString(RETROARCH, packages.get(item)).apply();
                     dialog.dismiss();
@@ -400,8 +452,8 @@ public final class MainActivity extends Activity {
 
     private void chooseRomHandoff() {
         String[] methods = {"読み取りURI（対応版RetroArch）", "ファイルパス（従来版RetroArch）"};
-        int checked = preferences.getBoolean("useFilePath", false) ? 1 : 0;
-        new AlertDialog.Builder(this).setTitle("ROMの渡し方")
+        int checked = preferences.getBoolean("useFilePath", true) ? 1 : 0;
+        dialogBuilder().setTitle("ROMの渡し方")
                 .setSingleChoiceItems(methods, checked, (dialog, item) -> {
                     preferences.edit().putBoolean("useFilePath", item == 1).apply();
                     dialog.dismiss();
@@ -409,13 +461,14 @@ public final class MainActivity extends Activity {
     }
 
     private void showMessage(String message) {
-        new AlertDialog.Builder(this).setTitle("AXIS 35").setMessage(message)
+        dialogBuilder().setTitle("AXIS 35").setMessage(message)
                 .setPositiveButton("閉じる", null).show();
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        switch (event.getKeyCode()) {
+        int mapped = mappedKey(event.getKeyCode());
+        switch (mapped) {
             case KeyEvent.KEYCODE_BUTTON_A:
                 if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                     int index = list.getSelectedItemPosition();
@@ -438,7 +491,7 @@ public final class MainActivity extends Activity {
                 if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) showSettings();
                 return true;
             default:
-                return super.dispatchKeyEvent(event);
+                return super.dispatchKeyEvent(mapped == event.getKeyCode() ? event : translated(event, mapped));
         }
     }
 
