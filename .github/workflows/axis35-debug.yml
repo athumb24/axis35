@@ -1,0 +1,52 @@
+name: AXIS 35 Debug
+
+on:
+  push:
+    branches:
+      - axis35/phase1-foundation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: axis35-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Build and run regression tests
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew --no-daemon -p axis35-android testDebugUnitTest lintDebug assembleDebug
+
+      - name: Verify debug APK
+        shell: bash
+        run: |
+          sdk_tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=axis35-android/build/outputs/apk/debug/axis35-debug.apk
+          "$sdk_tools/apksigner" verify "$apk"
+          "$sdk_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/axis35-badging.txt"
+          grep -F "package: name='io.github.athumb24.axis35'" "$RUNNER_TEMP/axis35-badging.txt"
+          grep -F "sdkVersion:'28'" "$RUNNER_TEMP/axis35-badging.txt"
+          grep -F "launchable-activity: name='io.github.athumb24.axis35.MainActivity'" "$RUNNER_TEMP/axis35-badging.txt"
+          "$sdk_tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/axis35-permissions.txt"
+          if grep -q '^uses-permission' "$RUNNER_TEMP/axis35-permissions.txt"; then
+            cat "$RUNNER_TEMP/axis35-permissions.txt"
+            exit 1
+          fi
+
+      - name: Store debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AXIS35-debug
+          path: axis35-android/build/outputs/apk/debug/axis35-debug.apk
+          if-no-files-found: error
+          retention-days: 7

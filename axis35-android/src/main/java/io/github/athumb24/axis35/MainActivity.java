@@ -1,0 +1,504 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+package io.github.athumb24.axis35;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public final class MainActivity extends Activity {
+    private static final int PICK_ROMS = 10;
+    private static final int PICK_ARTWORK = 11;
+    private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+    private static final int BACKGROUND = Color.rgb(16, 23, 27);
+    private static final int PANEL = Color.rgb(26, 37, 43);
+    private static final int SELECTED = Color.rgb(40, 64, 66);
+    private static final int TEXT = Color.rgb(243, 248, 247);
+    private static final int MUTED = Color.rgb(176, 193, 195);
+    private static final int ACCENT = Color.rgb(160, 244, 211);
+    private static final String ROMS = "romTree";
+    private static final String ARTWORK = "artworkTree";
+    private static final String RETROARCH = "retroArchPackage";
+    private static final Library.Orientation[] FILTERS = {
+            null, Library.Orientation.LANDSCAPE, Library.Orientation.PORTRAIT,
+            Library.Orientation.UNKNOWN
+    };
+
+    private final ExecutorService scanner = Executors.newSingleThreadExecutor();
+    private final ExecutorService imageReader = Executors.newSingleThreadExecutor();
+    private Future<?> scanTask;
+    private Future<?> imageTask;
+    private int scanGeneration;
+    private int imageGeneration;
+    private int filter;
+    private Uri selectedUri;
+    private boolean landscape;
+    private boolean loading;
+    private String scanError;
+    private SharedPreferences preferences;
+    private List<Library.Game> allGames = Collections.emptyList();
+    private final List<Library.Game> visibleGames = new ArrayList<>();
+    private ListView list;
+    private GameAdapter adapter;
+    private LinearLayout preview;
+    private ImageView artwork;
+    private TextView previewTitle;
+    private TextView previewOrientation;
+    private TextView status;
+    private Button folders;
+    private Button filterButton;
+    private Button settings;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        preferences = getSharedPreferences("axis35", MODE_PRIVATE);
+        if (state != null) {
+            filter = state.getInt("filter");
+            String previous = state.getString("selected");
+            selectedUri = previous == null ? null : Uri.parse(previous);
+        }
+        landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        buildScreen();
+        refresh();
+    }
+
+    private void buildScreen() {
+        LinearLayout root = column();
+        root.setPadding(dp(12), dp(6), dp(12), dp(8));
+        root.setBackgroundColor(BACKGROUND);
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView logo = text("AXIS 35", 23, ACCENT);
+        logo.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        logo.setLetterSpacing(0.08f);
+        logo.setSingleLine();
+        toolbar.addView(logo, new LinearLayout.LayoutParams(0, -2, 1));
+        filterButton = button("すべて", () -> cycleFilter());
+        settings = button("設定", this::showSettings);
+        toolbar.addView(filterButton);
+        toolbar.addView(settings);
+        root.addView(toolbar);
+
+        status = text("", 13, MUTED);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setPadding(dp(2), dp(2), dp(2), dp(4));
+        root.addView(status);
+
+        LinearLayout main = new LinearLayout(this);
+        main.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        preview = column();
+        preview.setPadding(dp(8), dp(6), dp(8), dp(6));
+        preview.setBackground(round(PANEL, 8));
+        artwork = new ImageView(this);
+        artwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        artwork.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        preview.addView(artwork, new LinearLayout.LayoutParams(-1, 0, 1));
+        previewTitle = text("", 15, TEXT);
+        previewTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        previewTitle.setSingleLine();
+        previewTitle.setEllipsize(TextUtils.TruncateAt.END);
+        preview.addView(previewTitle);
+        previewOrientation = text("", 12, MUTED);
+        preview.addView(previewOrientation);
+
+        list = new ListView(this);
+        list.setId(View.generateViewId());
+        list.setDivider(null);
+        list.setSelector(round(SELECTED, 7));
+        list.setItemsCanFocus(false);
+        list.setAdapter(adapter = new GameAdapter());
+        list.setOnItemClickListener((parent, item, position, id) -> launch(visibleGames.get(position)));
+        list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View item, int position, long id) {
+                if (position < visibleGames.size()) showPreview(visibleGames.get(position));
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
+        if (landscape) {
+            main.addView(list, new LinearLayout.LayoutParams(0, -1, 3));
+            LinearLayout.LayoutParams pane = new LinearLayout.LayoutParams(0, -1, 2);
+            pane.setMarginStart(dp(8));
+            main.addView(preview, pane);
+        } else {
+            LinearLayout.LayoutParams pane = new LinearLayout.LayoutParams(-1, 0, 1);
+            pane.bottomMargin = dp(6);
+            main.addView(preview, pane);
+            main.addView(list, new LinearLayout.LayoutParams(-1, 0, 2));
+        }
+        root.addView(main, new LinearLayout.LayoutParams(-1, 0, 1));
+        folders = button("ROMフォルダを選ぶ", () -> pickFolder(PICK_ROMS));
+        root.addView(folders, new LinearLayout.LayoutParams(-1, -2));
+        setContentView(root);
+    }
+
+    private void pickFolder(int request) {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(READ | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        Uri existing = savedTree(request == PICK_ROMS ? ROMS : ARTWORK);
+        if (existing != null) picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI, existing);
+        try {
+            startActivityForResult(picker, request);
+        } catch (android.content.ActivityNotFoundException error) {
+            showMessage("この端末のフォルダ選択画面を開けませんでした。");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if ((request != PICK_ROMS && request != PICK_ARTWORK) || result != RESULT_OK || data == null) return;
+        Uri uri = data.getData();
+        if (uri == null || !DocumentsContract.isTreeUri(uri) || (data.getFlags() & READ) == 0) {
+            showMessage("選んだフォルダの読み取り許可を取得できませんでした。");
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(uri, READ);
+        } catch (SecurityException error) {
+            showMessage("フォルダの読み取り許可を保存できませんでした。別のフォルダを選んでください。");
+            return;
+        }
+        storeTree(request == PICK_ROMS ? ROMS : ARTWORK, uri);
+        if (request == PICK_ROMS) selectedUri = null;
+        refresh();
+    }
+
+    private Uri savedTree(String key) {
+        String value = preferences.getString(key, null);
+        return value == null ? null : Uri.parse(value);
+    }
+
+    private void storeTree(String key, Uri value) {
+        Uri old = savedTree(key);
+        preferences.edit().putString(key, value == null ? null : value.toString()).apply();
+        if (old != null && !old.equals(savedTree(ROMS)) && !old.equals(savedTree(ARTWORK))) {
+            try {
+                getContentResolver().releasePersistableUriPermission(old, READ);
+            } catch (SecurityException ignored) {
+                // The old grant may already have expired.
+            }
+        }
+    }
+
+    private void refresh() {
+        int generation = ++scanGeneration;
+        if (scanTask != null) scanTask.cancel(true);
+        Uri romRoot = savedTree(ROMS);
+        Uri artworkRoot = savedTree(ARTWORK);
+        allGames = Collections.emptyList();
+        scanError = null;
+        loading = romRoot != null;
+        updateList();
+        if (romRoot == null) return;
+        scanTask = scanner.submit(() -> {
+            try {
+                List<Library.Game> games = new Library(getAssets()).scan(getContentResolver(), romRoot, artworkRoot);
+                applyScan(generation, games, null);
+            } catch (IOException | RuntimeException error) {
+                applyScan(generation, Collections.emptyList(),
+                        "フォルダを読み込めません。SDカードを確認し、設定からフォルダを選び直してください。");
+            }
+        });
+    }
+
+    private void applyScan(int generation, List<Library.Game> games, String error) {
+        runOnUiThread(() -> {
+            if (generation != scanGeneration || isDestroyed()) return;
+            allGames = games;
+            loading = false;
+            scanError = error;
+            updateList();
+            if (!visibleGames.isEmpty() && !list.isInTouchMode()) list.requestFocus();
+        });
+    }
+
+    private void cycleFilter() {
+        filter = (filter + 1) % FILTERS.length;
+        updateList();
+    }
+
+    private void updateList() {
+        Library.Orientation selectedFilter = FILTERS[filter];
+        visibleGames.clear();
+        int selectedPosition = 0;
+        for (Library.Game game : allGames) {
+            if (selectedFilter != null && game.orientation != selectedFilter) continue;
+            if (game.romUri.equals(selectedUri)) selectedPosition = visibleGames.size();
+            visibleGames.add(game);
+        }
+        adapter.notifyDataSetChanged();
+        filterButton.setText(selectedFilter == null ? "すべて" : orientationLabel(selectedFilter));
+        filterButton.setContentDescription("画面向きフィルター、" + filterButton.getText());
+        boolean needsFolder = savedTree(ROMS) == null;
+        String message = "WonderSwan　" + visibleGames.size() + " / " + allGames.size() + " 件";
+        if (needsFolder) message = "WonderSwanのROMフォルダを選んでください。";
+        else if (loading) message = "ライブラリを読み込み中…";
+        else if (scanError != null) message = scanError;
+        else if (allGames.isEmpty()) message = "対応するROMが見つかりませんでした。";
+        status.setText(message);
+        boolean hasGames = !visibleGames.isEmpty();
+        folders.setVisibility(needsFolder || scanError != null ? View.VISIBLE : View.GONE);
+        filterButton.setEnabled(!allGames.isEmpty());
+        preview.setVisibility(hasGames ? View.VISIBLE : View.GONE);
+        list.setVisibility(hasGames ? View.VISIBLE : View.GONE);
+        list.setSelection(selectedPosition);
+        showPreview(hasGames ? visibleGames.get(selectedPosition) : null);
+        if (folders.getVisibility() == View.VISIBLE && !folders.isInTouchMode()) folders.requestFocus();
+    }
+
+    private void showPreview(Library.Game game) {
+        if (imageTask != null) imageTask.cancel(true);
+        int generation = ++imageGeneration;
+        artwork.setImageDrawable(null);
+        if (game == null) return;
+        selectedUri = game.romUri;
+        previewTitle.setText(game.title);
+        previewOrientation.setText(orientationLabel(game.orientation));
+        if (game.artworkUri == null) return;
+        imageTask = imageReader.submit(() -> {
+            Bitmap image = readThumbnail(game.artworkUri);
+            runOnUiThread(() -> {
+                if (generation == imageGeneration && !isDestroyed()) artwork.setImageBitmap(image);
+            });
+        });
+    }
+
+    private Bitmap readThumbnail(Uri uri) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(input, null, bounds);
+        } catch (IOException | RuntimeException error) {
+            return null;
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || Thread.currentThread().isInterrupted()) return null;
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / options.inSampleSize > 800) {
+            options.inSampleSize *= 2;
+        }
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(input, null, options);
+        } catch (IOException | RuntimeException error) {
+            return null;
+        }
+    }
+
+    private String preferredPackage() {
+        return preferences.getString(RETROARCH, null);
+    }
+
+    private void launch(Library.Game game) {
+        showPreview(game);
+        String error = RetroArchLauncher.launch(this, game.romUri, preferredPackage(),
+                preferences.getBoolean("useFilePath", false));
+        if (error != null) showMessage(error);
+    }
+
+    private void showSettings() {
+        String[] choices = {"ROMフォルダを選ぶ", "画像フォルダを選ぶ", "追加の画像フォルダ指定を解除",
+                "再スキャン", "RetroArchの選択", "ROMの渡し方", "RetroArchのメニューを開く", "クレジット"};
+        new AlertDialog.Builder(this).setTitle("設定").setItems(choices, (dialog, position) -> {
+            switch (position) {
+                case 0: pickFolder(PICK_ROMS); break;
+                case 1: pickFolder(PICK_ARTWORK); break;
+                case 2: storeTree(ARTWORK, null); refresh(); break;
+                case 3: refresh(); break;
+                case 4: chooseRetroArch(); break;
+                case 5: chooseRomHandoff(); break;
+                case 6:
+                    String error = RetroArchLauncher.openMenu(this, preferredPackage());
+                    if (error != null) showMessage(error);
+                    break;
+                case 7:
+                    showMessage("AXIS 35 · GPL-3.0\nKaripap / syach1 · Cannoli / CannoliHQ\n"
+                            + "画面向きデータ · ONE35 Enhanced v0.2.4 / athumb24\n"
+                            + "ソースとライセンス · github.com/athumb24/axis35");
+                    break;
+                default: throw new IllegalArgumentException("Unknown setting");
+            }
+        }).setNegativeButton("戻る", null).show();
+    }
+
+    private void chooseRetroArch() {
+        List<String> packages = new ArrayList<>(RetroArchLauncher.installedPackages(this));
+        String preferred = preferredPackage();
+        if (preferred != null && !packages.contains(preferred)) packages.add(preferred);
+        packages.add(0, null);
+        String[] labels = new String[packages.size()];
+        for (int index = 0; index < packages.size(); index++) {
+            labels[index] = RetroArchLauncher.packageLabel(packages.get(index));
+        }
+        new AlertDialog.Builder(this).setTitle("RetroArchの選択")
+                .setSingleChoiceItems(labels, packages.indexOf(preferred), (dialog, item) -> {
+                    preferences.edit().putString(RETROARCH, packages.get(item)).apply();
+                    dialog.dismiss();
+                }).setNegativeButton("戻る", null).show();
+    }
+
+    private void chooseRomHandoff() {
+        String[] methods = {"読み取りURI（対応版RetroArch）", "ファイルパス（従来版RetroArch）"};
+        int checked = preferences.getBoolean("useFilePath", false) ? 1 : 0;
+        new AlertDialog.Builder(this).setTitle("ROMの渡し方")
+                .setSingleChoiceItems(methods, checked, (dialog, item) -> {
+                    preferences.edit().putBoolean("useFilePath", item == 1).apply();
+                    dialog.dismiss();
+                }).setNegativeButton("戻る", null).show();
+    }
+
+    private void showMessage(String message) {
+        new AlertDialog.Builder(this).setTitle("AXIS 35").setMessage(message)
+                .setPositiveButton("閉じる", null).show();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_BUTTON_A:
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    int index = list.getSelectedItemPosition();
+                    if (list.hasFocus() && index >= 0 && index < visibleGames.size()) {
+                        launch(visibleGames.get(index));
+                    } else if (getCurrentFocus() instanceof Button) {
+                        getCurrentFocus().performClick();
+                    }
+                }
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                if (event.getAction() == KeyEvent.ACTION_DOWN) settings.requestFocus();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_X:
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+                        && filterButton.isEnabled()) cycleFilter();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+            case KeyEvent.KEYCODE_BUTTON_START:
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) showSettings();
+                return true;
+            default:
+                return super.dispatchKeyEvent(event);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("filter", filter);
+        if (selectedUri != null) state.putString("selected", selectedUri.toString());
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        scanner.shutdownNow();
+        imageReader.shutdownNow();
+    }
+
+    private String orientationLabel(Library.Orientation orientation) {
+        switch (orientation) {
+            case LANDSCAPE: return "横向き";
+            case PORTRAIT: return "縦向き";
+            default: return "未分類";
+        }
+    }
+
+    private LinearLayout column() {
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(LinearLayout.VERTICAL);
+        return view;
+    }
+
+    private TextView text(String value, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextColor(color);
+        view.setTextSize(size);
+        return view;
+    }
+
+    private Button button(String label, Runnable action) {
+        Button view = new Button(this);
+        view.setText(label);
+        view.setTextSize(13);
+        view.setTextColor(ACCENT);
+        view.setAllCaps(false);
+        view.setMinWidth(dp(64));
+        view.setMinHeight(dp(44));
+        view.setPadding(dp(8), 0, dp(8), 0);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, round(SELECTED, 7));
+        states.addState(new int[0], round(BACKGROUND, 7));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(SELECTED), states, null));
+        view.setOnClickListener(ignored -> action.run());
+        return view;
+    }
+
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private final class GameAdapter extends BaseAdapter {
+        @Override public int getCount() { return visibleGames.size(); }
+        @Override public Library.Game getItem(int position) { return visibleGames.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View recycled, ViewGroup parent) {
+            TextView row = recycled == null ? text("", 15, TEXT) : (TextView) recycled;
+            Library.Game game = getItem(position);
+            row.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
+            row.setMinHeight(dp(42));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMaxLines(2);
+            row.setEllipsize(TextUtils.TruncateAt.END);
+            row.setText(game.title);
+            row.setContentDescription(game.title + "、" + orientationLabel(game.orientation));
+            return row;
+        }
+    }
+}
