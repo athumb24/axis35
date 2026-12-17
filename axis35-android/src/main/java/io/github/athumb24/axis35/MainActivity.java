@@ -122,11 +122,11 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(BACKGROUND);
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView logo = text("AXIS 35", 23, ACCENT);
-        logo.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-        logo.setLetterSpacing(0.08f);
-        logo.setSingleLine();
-        toolbar.addView(logo, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.axis35_logo);
+        logo.setContentDescription("AXIS 35");
+        logo.setScaleType(ImageView.ScaleType.FIT_START);
+        toolbar.addView(logo, new LinearLayout.LayoutParams(0, dp(64), 1));
         filterButton = button("すべて", () -> cycleFilter());
         settings = button("設定", this::showSettings);
         toolbar.addView(filterButton);
