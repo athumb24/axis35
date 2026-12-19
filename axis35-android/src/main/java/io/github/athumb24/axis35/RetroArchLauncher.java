@@ -60,7 +60,7 @@ public final class RetroArchLauncher {
      * Returns null when Android accepts the intent, or a message the UI can display.
      * In legacy mode, RetroArch needs its own read access to the external storage path.
      */
-    public static String launch(Activity activity, Uri rom, String preferredPackage, boolean useFilePath) {
+    public static String launch(Activity activity, Uri rom, String preferredPackage, boolean useFilePath, String config) {
         if (rom == null || !ContentResolver.SCHEME_CONTENT.equals(rom.getScheme())
                 || rom.getAuthority() == null || rom.getPathSegments().isEmpty()) {
             return "ROMを読み込めません。ROMフォルダーを選び直してください。";
@@ -78,6 +78,7 @@ public final class RetroArchLauncher {
                 .setComponent(new ComponentName(packageName, GAME_ACTIVITY))
                 .putExtra("ROM", romReference)
                 .putExtra("LIBRETRO", corePath(destination.applicationInfo.dataDir));
+        if (config != null) launch.putExtra("CONFIGFILE", config);
         if (!useFilePath) {
             // RetroArch reads the URI string from ROM. Android grants access via ClipData.
             launch.setClipData(ClipData.newRawUri("WonderSwan ROM", rom));
@@ -135,7 +136,7 @@ public final class RetroArchLauncher {
                 ? child.getPath() : null;
     }
 
-    private static String externalStoragePath(Context context, Uri rom) {
+    static String externalStoragePath(Context context, Uri rom) {
         if (!EXTERNAL_STORAGE_PROVIDER.equals(rom.getAuthority())) {
             return null;
         }

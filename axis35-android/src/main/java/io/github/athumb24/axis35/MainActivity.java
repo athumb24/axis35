@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private Button folders;
     private Button filterButton;
     private Button settings;
+    private ProfileSetup setup;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -204,6 +205,29 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == ProfileSetup.PICK_PARENT) {
+            ProfileSetup pending = setup;
+            setup = null;
+            if (result != RESULT_OK || data == null) return;
+            if (pending == null || data.getData() == null) {
+                showMessage("ボタン登録をやり直してください。");
+                return;
+            }
+            scanner.submit(() -> {
+                try {
+                    String folder = pending.install(data.getData());
+                    preferences.edit().putString("profile", folder).putInt("rotation", 1).apply();
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) showMessage("ゲーム用設定を有効にしました。縦画面が逆なら「ゲーム用設定」で反転を選んでください。");
+                    });
+                } catch (IOException | RuntimeException error) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) showMessage("作成できませんでした。内蔵ストレージの Documents を選んでください。");
+                    });
+                }
+            });
+            return;
+        }
         if ((request != PICK_ROMS && request != PICK_ARTWORK) || result != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         if (uri == null || !DocumentsContract.isTreeUri(uri) || (data.getFlags() & READ) == 0) {
@@ -351,16 +375,45 @@ public final class MainActivity extends Activity {
     private void launch(Library.Game game) {
         showPreview(game);
         String error = RetroArchLauncher.launch(this, game.romUri, preferredPackage(),
-                preferences.getBoolean("useFilePath", true));
+                preferences.getBoolean("useFilePath", true), configFor(game));
         if (error != null) showMessage(error);
+    }
+
+    private String configFor(Library.Game game) {
+        String folder = preferences.getString("profile", null);
+        int rotation = preferences.getInt("rotation", 0);
+        if (folder == null || rotation == 0) return null;
+        int angle = game.orientation == Library.Orientation.PORTRAIT ? rotation : 0;
+        return folder + "/axis" + angle + ".cfg";
+    }
+
+    private void gameSettings() {
+        String[] options = {"ボタンを登録して新規作成", "縦ゲームを90°で起動", "縦ゲームを270°で起動（反転）",
+                "専用設定を使わず起動"};
+        dialogBuilder().setTitle("ゲーム用設定").setItems(options, (dialog, item) -> {
+            if (item == 0) {
+                dialogBuilder().setTitle("専用設定を作成")
+                        .setMessage("ABXYを下にしてボタンを登録し、内蔵ストレージの Documents を選択してください。新しいAXIS35フォルダに設定と専用セーブ先を作ります。従来のセーブは引き継ぎません。")
+                        .setPositiveButton("登録開始", (d, which) -> {
+                            setup = new ProfileSetup(this);
+                            setup.start();
+                        }).setNegativeButton("戻る", null).show();
+            } else if (item != 3 && !preferences.contains("profile")) {
+                showMessage("先にボタンを登録してください。");
+            } else {
+                preferences.edit().putInt("rotation", item == 3 ? 0 : item == 1 ? 1 : 3).apply();
+            }
+        }).setNegativeButton("戻る", null).show();
     }
 
     private void showLaunchInfo() {
         String target = RetroArchLauncher.selectPackage(
                 RetroArchLauncher.installedPackages(this), preferredPackage());
         String gameInfo = "未選択";
+        String config = null;
         for (Library.Game game : visibleGames) {
             if (game.romUri.equals(selectedUri)) {
+                config = configFor(game);
                 gameInfo = game.filename + "（" + orientationLabel(game.orientation) + "）";
                 break;
             }
@@ -368,20 +421,20 @@ public final class MainActivity extends Activity {
         showMessage("ROM　" + gameInfo + "\nRetroArch　" + (target == null ? "未検出" : target)
                 + "\nコア　mednafen_wswan\n渡し方　"
                 + (preferences.getBoolean("useFilePath", true) ? "ファイルパス" : "URI")
-                + "\n設定ファイル　起動先の既定値");
+                + "\n設定ファイル　" + (config == null ? "起動先の既定値" : config));
     }
 
     private void chooseControls() {
         String[] options = {"ABXYが上側（X決定・Y戻る）", "ABXYが下側（X決定・Y戻る）", "横持ちと同じ"};
         dialogBuilder().setTitle("縦持ちのボタン配置")
-                .setSingleChoiceItems(options, preferences.getInt("controls", 0), (dialog, item) -> {
+                .setSingleChoiceItems(options, preferences.getInt("controls", 1), (dialog, item) -> {
                     preferences.edit().putInt("controls", item).apply();
                     dialog.dismiss();
                 }).setNegativeButton("戻る", null).show();
     }
 
     private int mappedKey(int key) {
-        return Controls.map(key, landscape, preferences.getInt("controls", 0));
+        return Controls.map(key, landscape, preferences.getInt("controls", 1));
     }
 
     private KeyEvent translated(KeyEvent event, int key) {
@@ -428,7 +481,7 @@ public final class MainActivity extends Activity {
     private void showSettings() {
         String[] choices = {"画面の向き", "ROMフォルダを選ぶ", "画像フォルダを選ぶ",
                 "追加の画像フォルダ指定を解除", "再スキャン", "RetroArchの選択", "ROMの渡し方",
-                "RetroArchのメニューを開く", "クレジット", "縦持ちのボタン配置", "起動情報", "ボタン確認"};
+                "RetroArchのメニューを開く", "クレジット", "縦持ちのボタン配置", "起動情報", "ボタン確認", "ゲーム用設定"};
         dialogBuilder().setTitle("設定").setItems(choices, (dialog, position) -> {
             switch (position) {
                 case 0: chooseScreenMode(); break;
@@ -450,6 +503,7 @@ public final class MainActivity extends Activity {
                 case 9: chooseControls(); break;
                 case 10: showLaunchInfo(); break;
                 case 11: testButtons(); break;
+                case 12: gameSettings(); break;
                 default: throw new IllegalArgumentException("Unknown setting");
             }
         }).setNegativeButton("戻る", null).show();
