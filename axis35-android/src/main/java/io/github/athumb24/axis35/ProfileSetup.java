@@ -11,11 +11,14 @@ import android.view.MotionEvent;
 import android.widget.Toast;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 final class ProfileSetup {
+    static final int PICK_EXISTING = 13;
     static final int PICK_PARENT = 12;
     private final Activity activity;
     private final ContentResolver resolver;
@@ -103,8 +106,23 @@ final class ProfileSetup {
 
     private Uri create(Uri parent, String name, String type) throws IOException {
         Uri child = DocumentsContract.createDocument(resolver, parent, type, name);
-        if (child == null) throw new IOException();
+        if (child == null || !DocumentsContract.getDocumentId(child).equals(
+                DocumentsContract.getDocumentId(parent) + "/" + name)) throw new IOException();
         return child;
+    }
+
+    private String read(Uri uri) throws IOException {
+        try (InputStream input = resolver.openInputStream(uri)) {
+            if (input == null) throw new IOException();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[2048];
+            int size;
+            while ((size = input.read(buffer)) != -1) {
+                if (bytes.size() + size > 65536) throw new IOException();
+                bytes.write(buffer, 0, size);
+            }
+            return bytes.toString("UTF-8");
+        }
     }
 
     private void write(Uri folder, String name, String content) throws IOException {
@@ -113,6 +131,23 @@ final class ProfileSetup {
             if (output == null) throw new IOException();
             output.write(content.getBytes(StandardCharsets.UTF_8));
         }
+        if (!content.equals(read(file))) throw new IOException();
+    }
+
+    String upgrade(Uri tree, String previous) throws IOException {
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        if (!"com.android.externalstorage.documents".equals(tree.getAuthority())
+                || !id.matches("primary:Documents/AXIS35-[0-9a-f]{8}")) throw new IOException();
+        Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+        String oldPath = RetroArchLauncher.externalStoragePath(activity, parent);
+        if (oldPath == null || !oldPath.equals(previous)) throw new IOException();
+        String original = read(DocumentsContract.buildDocumentUriUsingTree(tree, id + "/axis1.cfg"));
+        String[] keys = GameProfile.readBindings(original);
+        Uri folder = create(parent, "display-" + UUID.randomUUID().toString().substring(0, 8),
+                DocumentsContract.Document.MIME_TYPE_DIR);
+        String path = RetroArchLauncher.externalStoragePath(activity, folder);
+        if (path == null) throw new IOException();
+        return generate(folder, path, oldPath, keys);
     }
 
     String install(Uri tree) throws IOException {
@@ -127,10 +162,14 @@ final class ProfileSetup {
         if (path == null) throw new IOException();
         create(folder, "saves", dir);
         create(folder, "states", dir);
+        return generate(folder, path, path, bindings);
+    }
+
+    private String generate(Uri folder, String path, String saves, String[] keys) throws IOException {
         write(folder, "wide.opt", GameProfile.options(false));
         write(folder, "tall.opt", GameProfile.options(true));
-        for (int rotation : new int[]{0, 1, 3}) {
-            write(folder, "axis" + rotation + ".cfg", GameProfile.config(path, rotation, bindings));
+        for (int rotation : new int[]{0, 1, 2, 3, 4}) {
+            write(folder, "axis" + rotation + ".cfg", GameProfile.config(path, saves, rotation, keys));
         }
         return path;
     }

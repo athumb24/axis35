@@ -205,8 +205,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == ProfileSetup.PICK_PARENT) {
-            ProfileSetup pending = setup;
+        boolean upgrading = request == ProfileSetup.PICK_EXISTING;
+        if (upgrading || request == ProfileSetup.PICK_PARENT) {
+            ProfileSetup pending = upgrading ? new ProfileSetup(this) : setup;
             setup = null;
             if (result != RESULT_OK || data == null) return;
             if (pending == null || data.getData() == null) {
@@ -215,14 +216,18 @@ public final class MainActivity extends Activity {
             }
             scanner.submit(() -> {
                 try {
-                    String folder = pending.install(data.getData());
-                    preferences.edit().putString("profile", folder).putInt("rotation", 1).apply();
+                    String folder = upgrading
+                            ? pending.upgrade(data.getData(), preferences.getString("profile", null))
+                            : pending.install(data.getData());
+                    preferences.edit().putString("profile", folder).putBoolean("fixedDisplay", true).putInt("rotation", 1).apply();
                     runOnUiThread(() -> {
-                        if (!isFinishing() && !isDestroyed()) showMessage("ゲーム用設定を有効にしました。縦画面が逆なら「ゲーム用設定」で反転を選んでください。");
+                        if (!isFinishing() && !isDestroyed()) showMessage("専用設定を確認しました。縦画面が逆ならゲーム終了後に270°を選択してください。");
                     });
                 } catch (IOException | RuntimeException error) {
                     runOnUiThread(() -> {
-                        if (!isFinishing() && !isDestroyed()) showMessage("作成できませんでした。内蔵ストレージの Documents を選んでください。");
+                        if (!isFinishing() && !isDestroyed()) showMessage(upgrading
+                                ? "更新できません。起動情報にあるAXIS35フォルダを選んでください。"
+                                : "作成できませんでした。内蔵ストレージの Documents を選んでください。");
                     });
                 }
             });
@@ -388,20 +393,39 @@ public final class MainActivity extends Activity {
     }
 
     private void gameSettings() {
-        String[] options = {"ボタンを登録して新規作成", "縦ゲームを90°で起動", "縦ゲームを270°で起動（反転）",
-                "専用設定を使わず起動"};
-        dialogBuilder().setTitle("ゲーム用設定").setItems(options, (dialog, item) -> {
-            if (item == 0) {
+        String previous = preferences.getString("profile", null);
+        boolean legacy = previous != null && !preferences.getBoolean("fixedDisplay", false);
+        if (legacy) {
+            String name = new java.io.File(previous).getName();
+            dialogBuilder().setTitle("ゲーム用設定を更新")
+                    .setMessage("Documents 内の " + name + " を選択してください。ボタンとセーブ先を引き継ぎ、新しい表示設定を追加します。")
+                    .setPositiveButton("フォルダを選ぶ", (dialog, which) -> {
+                        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                        picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents",
+                                        "primary:Documents/" + name));
+                        startActivityForResult(picker, ProfileSetup.PICK_EXISTING);
+                    }).setNeutralButton("専用設定を解除", (dialog, which) ->
+                            preferences.edit().putInt("rotation", 0).apply())
+                    .setNegativeButton("戻る", null).show();
+            return;
+        }
+        String[] options = {"専用設定を使わず起動", "縦ゲーム 90°", "縦ゲーム 180°",
+                "縦ゲーム 270°", "縦ゲーム 0°", "ボタンを登録して新規作成"};
+        dialogBuilder().setTitle("ゲーム用設定")
+                .setSingleChoiceItems(options, preferences.getInt("rotation", 0), (dialog, item) -> {
+            dialog.dismiss();
+            if (item == 5) {
                 dialogBuilder().setTitle("専用設定を作成")
                         .setMessage("ABXYを下にしてボタンを登録し、内蔵ストレージの Documents を選択してください。新しいAXIS35フォルダに設定と専用セーブ先を作ります。従来のセーブは引き継ぎません。")
                         .setPositiveButton("登録開始", (d, which) -> {
                             setup = new ProfileSetup(this);
                             setup.start();
                         }).setNegativeButton("戻る", null).show();
-            } else if (item != 3 && !preferences.contains("profile")) {
+            } else if (item != 0 && !preferences.contains("profile")) {
                 showMessage("先にボタンを登録してください。");
             } else {
-                preferences.edit().putInt("rotation", item == 3 ? 0 : item == 1 ? 1 : 3).apply();
+                preferences.edit().putInt("rotation", item).apply();
             }
         }).setNegativeButton("戻る", null).show();
     }
